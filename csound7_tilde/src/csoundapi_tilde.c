@@ -221,6 +221,7 @@ static void *csoundapi_new(t_symbol *s, int argc, t_atom *argv)
 
     t_csoundapi *x = (t_csoundapi *) pd_new(csoundapi_class);
 
+    csoundInitialize(CSOUNDINIT_NO_SIGNAL_HANDLER | CSOUNDINIT_NO_ATEXIT);
     x->csound = (CSOUND *) csoundCreate(x, NULL);
     outlet_new(&x->x_obj, gensym("signal"));
     x->orc = NULL;
@@ -229,12 +230,15 @@ static void *csoundapi_new(t_symbol *s, int argc, t_atom *argv)
     x->run = 1;
     x->chans = 1;
     x->cmdl = NULL;
+    x->argnum = 0;
     x->iochannels = NULL;
     x->csmess = malloc(MAXMESSTRING);
     x->messon = 1;
     x->curdir = canvas_getcurrentdir();
     if (argc == 1 && argv[0].a_type == A_FLOAT) {
       x->numlets = (t_int) atom_getfloat(&argv[0]);
+      if (x->numlets > CS_MAX_CHANS)
+        x->numlets = CS_MAX_CHANS;
       for (i = 1; i < x->numlets && i < CS_MAX_CHANS; i++) {
         inlet_new(&x->x_obj, &x->x_obj.ob_pd, gensym("signal"),
                   gensym("signal"));
@@ -245,7 +249,9 @@ static void *csoundapi_new(t_symbol *s, int argc, t_atom *argv)
       cmdl = (char **) malloc(sizeof(char *) * (argc + 3));
       cmdl[0] = "csound";
       for (i = 1; i < argc + 1; i++) {
-        cmdl[i] = strdup(atom_getsymbol(&argv[i - 1])->s_name);
+        char tmp[MAXPDSTRING];
+        atom_string(&argv[i - 1], tmp, MAXPDSTRING);
+        cmdl[i] = strdup(tmp);
         if (*cmdl[i] != '-' && isCsoundFile(cmdl[i])) {
 #ifndef WIN32
           if(*cmdl[i] != '/')
@@ -265,7 +271,7 @@ static void *csoundapi_new(t_symbol *s, int argc, t_atom *argv)
         }
         post("%s", cmdl[i]);
       }
-      cmdl[i] = "-d";
+      cmdl[i] = strdup("-d");
       x->argnum = argc + 2;
       x->cmdl = cmdl;
 
@@ -280,7 +286,8 @@ static void *csoundapi_new(t_symbol *s, int argc, t_atom *argv)
 
       csoundSetMessageCallback(x->csound, message_callback);
       x->result = csoundCompile(x->csound, x->argnum, (const char **)cmdl);
-
+      if (!x->result)
+        x->result = csoundStart(x->csound);
 
       if (!x->result) {
         x->end = 0;
@@ -302,14 +309,24 @@ static void *csoundapi_new(t_symbol *s, int argc, t_atom *argv)
     return (void *) x;
 }
 
+static void free_cmdl(char **cmdl, int argnum)
+{
+    int i;
+    if (cmdl == NULL) return;
+    for (i = 1; i < argnum; i++)
+      free(cmdl[i]);
+    free(cmdl);
+}
+
 static void csoundapi_destroy(t_csoundapi *x)
 {
-    if (x->cmdl != NULL) free(x->cmdl);
+    free_cmdl(x->cmdl, x->argnum);
     if (x->iochannels != NULL)
       destroy_channels(x->iochannels);
-    csoundDestroy(x->csound);
+    if (x->orc != NULL) free(x->orc);
+    if (x->csound != NULL)
+      csoundDestroy(x->csound);
     free(x->csmess);
-
 }
 
 static void csoundapi_dsp(t_csoundapi *x, t_signal **sp)
@@ -347,6 +364,12 @@ static t_int *csoundapi_perform(t_int *w)
 
     csout = csoundGetSpout(x->csound);
     csin = csoundGetSpin(x->csound);
+    if (csin == NULL || csout == NULL) {
+      for (i = 0; i < numlets; i++)
+        for (n = 0; n < size; n++)
+          x->outs[i][n] = 0.f;
+      return (t_int *) (w + 2);
+    }
 
     for (i = 0; i < numlets; i++) {
       in[i] = x->ins[i];
@@ -384,23 +407,23 @@ static t_int *csoundapi_perform(t_int *w)
 
 static void csoundapi_event(t_csoundapi *x, t_symbol *s, int argc, t_atom *argv)
 {
-  char    *evt;
-  int     i, siz = 0;
-  t_symbol *symb;
-  for(i = 0; i < argc; i++) {
-    symb = atom_getsymbol(&argv[i]);
-    siz += strlen(symb->s_name) + 1;
+  char    *evt, tmp[MAXPDSTRING];
+  int     i, siz = 0, len = 0;
+  if (x->result)
+    return;
+  for (i = 0; i < argc; i++) {
+    atom_string(&argv[i], tmp, sizeof(tmp));
+    siz += strlen(tmp) + 1;
   }
-  if(!x->result) {
-    evt = (char *) calloc(siz+1, 1);
-    for(i = 0; i < argc; i++) {
-      symb = atom_getsymbol(&argv[i]);
-      strcat(evt, symb->s_name);
-      strcat(evt, " ");
-    }
-    csoundEventString(x->csound, evt, 1);
-    free(evt);
+  evt = (char *) calloc(siz + 1, 1);
+  if (evt == NULL)
+    return;
+  for (i = 0; i < argc; i++) {
+    atom_string(&argv[i], tmp, sizeof(tmp));
+    len += sprintf(evt + len, "%s ", tmp);
   }
+  csoundEventString(x->csound, evt, 1);
+  free(evt);
 }
 
 static void csoundapi_reset(t_csoundapi *x)
@@ -408,13 +431,18 @@ static void csoundapi_reset(t_csoundapi *x)
     if (x->cmdl != NULL) {
       csoundReset(x->csound);
       csoundSetHostAudioIO(x->csound);
+      csoundSetMessageCallback(x->csound, message_callback);
       csoundSetExternalMidiInOpenCallback(x->csound, open_midi_callback);
       csoundSetExternalMidiReadCallback(x->csound, read_midi_callback);
       csoundSetExternalMidiInCloseCallback(x->csound, close_midi_callback);
       x->result = csoundCompile(x->csound, x->argnum, (const char **)x->cmdl);
+      if (!x->result)
+        x->result = csoundStart(x->csound);
       if (!x->result) {
         x->end = 0;
         x->pos = 0;
+        x->chans = csoundGetChannels(x->csound, 0);
+        x->pksmps = csoundGetKsmps(x->csound);
       }
     }
 }
@@ -437,9 +465,9 @@ static void csoundapi_open(t_csoundapi *x, t_symbol *s, int argc, t_atom *argv)
     char  **cmdl;
     int     i;
 
-    if (x->cmdl != NULL)
-      free(x->cmdl);
+    free_cmdl(x->cmdl, x->argnum);
     csoundReset(x->csound);
+    csoundSetMessageCallback(x->csound, message_callback);
     x->result = 1;
     cmdl = (char **) malloc(sizeof(char *) * (argc + 3));
     cmdl[0] = "csound";
@@ -474,7 +502,8 @@ static void csoundapi_open(t_csoundapi *x, t_symbol *s, int argc, t_atom *argv)
     csoundSetExternalMidiInCloseCallback(x->csound, close_midi_callback);
     x->run = 0;
     x->result = csoundCompile(x->csound, x->argnum, (const char **)cmdl);
-
+    if (!x->result)
+      x->result = csoundStart(x->csound);
 
     if (!x->result) {
       x->end = 0;
@@ -573,7 +602,8 @@ static void csoundapi_compile(t_csoundapi *pp,  t_symbol *orc) {
     post("%s", orcfile);
 
     fp = fopen(orcfile, "rb");
-    free(orcfile);
+    if (orcfile != pp->orc)
+      free(orcfile);
     if(fp != NULL) {
       while(!feof(fp))
         size += fread(&c,1,1,fp);
@@ -585,10 +615,14 @@ static void csoundapi_compile(t_csoundapi *pp,  t_symbol *orc) {
 
       char *orctex = (char *) malloc(size+1);
       fseek(fp, 0, SEEK_SET);
-      if(fread(orc,1,size,fp) > 0)
-        csoundCompileOrc(pp->csound, orctex, 1); // asynchronous
+      if (orctex != NULL) {
+        if (fread(orctex, 1, size, fp) > 0) {
+          orctex[size] = '\0';
+          csoundCompileOrc(pp->csound, orctex, 1); // asynchronous
+        }
+        free(orctex);
+      }
       fclose(fp);
-      free(orctex); 
     }
     else post("csound7~: could not open %s \n", pp->orc);
     
@@ -730,14 +764,16 @@ static void message_callback(CSOUND *csound,
     int i;
     t_csoundapi *x = (t_csoundapi *) csoundGetHostData(csound);
 
-    if(x->csmess != NULL)
+    if (x->csmess != NULL) {
       vsnprintf(x->csmess, MAXMESSTRING, format, valist);
-    for(i=0;i<MAXMESSTRING;i++)
-      if(x->csmess != NULL && x->csmess[i] == '\0'){
-        x->csmess[i-1]= ' ';
-        break;
-      }
-    if(x->csmess != NULL && x->messon) post("%s", x->csmess);
+      for (i = 0; i < MAXMESSTRING; i++)
+        if (x->csmess[i] == '\0') {
+          if (i > 0)
+            x->csmess[i-1] = ' ';
+          break;
+        }
+      if (x->messon) post("%s", x->csmess);
+    }
 }
 
 

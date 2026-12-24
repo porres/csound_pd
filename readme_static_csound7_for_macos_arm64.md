@@ -28,6 +28,10 @@ A self-contained Pure Data (`csound7~`) external for Apple Silicon (macOS `arm64
    `csound7~.pd_darwin` compiled and linked, but failed to load in Pd with:
    `symbol not found in flat namespace '_libintl_dgettext'`
    Solved by passing Homebrew's `gettext` library via `-DCSOUND_STATIC_EXTRA_LIBS="/opt/homebrew/opt/gettext/lib/libintl.dylib"`.
+4. **Crash as soon as DSP was turned on:**
+   Csound 7 requires `csoundStart()` after `csoundCompile()` to allocate the `spin`/`spout` audio buffers; without it `csoundGetSpin()` returned `NULL` and the first DSP tick segfaulted. Added `csoundStart()` in `csoundapi_new()`, `csoundapi_reset()`, and `csoundapi_open()`, plus `csoundInitialize(CSOUNDINIT_NO_SIGNAL_HANDLER | CSOUNDINIT_NO_ATEXIT)` so Csound does not hijack Pd's signal handlers.
+5. **Memory corruption in the `compile` message and invalid frees:**
+   Fixed `csoundapi_compile()` reading the orchestra file into the `t_symbol *` argument instead of the allocated `orctex` buffer (and NUL-terminating it), made `free_cmdl()` free only `strdup`'d command-line strings (not `"-d"`), fixed a 1-byte underflow in `message_callback()`, and used `atom_string()` so numeric arguments and long paths are handled correctly.
 
 ---
 
