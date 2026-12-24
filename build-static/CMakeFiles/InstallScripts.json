@@ -1,0 +1,8 @@
+{
+	"InstallScripts" : 
+	[
+		"/Users/alexandreporres/Desktop/git/csound_pd/build-static/cmake_install.cmake",
+		"/Users/alexandreporres/Desktop/git/csound_pd/build-static/csound7_tilde/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

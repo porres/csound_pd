@@ -1,0 +1,5 @@
+/Users/alexandreporres/Desktop/git/csound_pd/build-static/CMakeFiles/edit_cache.dir
+/Users/alexandreporres/Desktop/git/csound_pd/build-static/CMakeFiles/rebuild_cache.dir
+/Users/alexandreporres/Desktop/git/csound_pd/build-static/csound7_tilde/CMakeFiles/pdcsound.dir
+/Users/alexandreporres/Desktop/git/csound_pd/build-static/csound7_tilde/CMakeFiles/edit_cache.dir
+/Users/alexandreporres/Desktop/git/csound_pd/build-static/csound7_tilde/CMakeFiles/rebuild_cache.dir

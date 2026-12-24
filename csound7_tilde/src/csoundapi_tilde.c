@@ -128,7 +128,7 @@ static void csoundapi_tabget(t_csoundapi *x, t_symbol *tab, t_float f);
 static void csoundapi_compile(t_csoundapi *x,  t_symbol *orc);
 
 
-PUBLIC void csound6_tilde_setup(void)
+PUBLIC void csound7_tilde_setup(void)
 {
     csoundapi_class =
       class_new(gensym("csound7~"), (t_newmethod) csoundapi_new,

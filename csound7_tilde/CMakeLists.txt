@@ -1,19 +1,9 @@
-cmake_minimum_required(VERSION 3.5)
+cmake_minimum_required(VERSION 3.15)
+project(csound7_tilde C)
 
-# coerce CMake to use the cc command directly
-if(APPLE)
- set(CMAKE_C_COMPILER "cc")
- set(CMAKE_CXX_COMPILER "c++")
-endif()
-
-project(csound7_tilde)
-
-# coerce CMake not to set isysroot
 set(CMAKE_OSX_SYSROOT "")
 set(CMAKE_MACOSX_RPATH 1)
-set(CMAKE_VERBOSE_MAKEFILE ON)
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Modules/")
-
 
 if(APPLE)
   set(pdext ".pd_darwin")
@@ -23,49 +13,69 @@ else()
   set(pdext ".pd_linux")
 endif()
 
-set (PD_EXTENSION "${pdext}" CACHE STRING "the external extension (.pd_linux, .linux-amd64-64.so)")
-set (PD_FLOATSIZE 32 CACHE STRING "the floatsize of Pd (32 or 64)")
+set(PD_EXTENSION "${pdext}" CACHE STRING "External extension")
+set(PD_FLOATSIZE 32 CACHE STRING "Float size of Pd (32 or 64)")
+set(CSOUND_STATIC_LIB "/Users/alexandreporres/Desktop/git/csound-static/lib/libCsoundLib64.a" CACHE FILEPATH "Path to static libCsoundLib64.a")
+set(CSOUND_STATIC_EXTRA_LIBS "" CACHE STRING "Extra libraries/frameworks needed by static libCsoundLib64.a")
 
 if(PD_FLOATSIZE STREQUAL 64)
   add_definitions(-DPD_FLOATSIZE=64)
-  # TODO check if the extension matches ".*-*-64.*"
-  if(NOT PD_EXTENSION MATCHES "^\.[^.]*-[^.]*-64\.[^.]*$")
-    message(FATAL_ERROR " double-precision externals must have an extension like '.linux-amd64-64.so'")
+endif()
+
+find_path(PD_HEADER_PATH m_pd.h HINTS "${CMAKE_CURRENT_SOURCE_DIR}/src")
+if(NOT PD_HEADER_PATH)
+  message(FATAL_ERROR "Pd header not found; pass -DPD_HEADER_PATH=...")
+endif()
+
+if(BUILD_STATIC_CSOUND)
+  if(NOT EXISTS "${CSOUND_STATIC_LIB}")
+    message(FATAL_ERROR "Static Csound library not found: ${CSOUND_STATIC_LIB}")
   endif()
-elseif(PD_FLOATSIZE STREQUAL 32)
+  if(NOT CSOUND_INCLUDE_DIR)
+    set(CSOUND_INCLUDE_DIR "/Users/alexandreporres/Desktop/git/csound/build/CsoundLib64.framework/Versions/7.0/Headers" CACHE PATH "Csound headers")
+  endif()
+  set(CSOUND_INCLUDE_DIRS "${CSOUND_INCLUDE_DIR}")
+  set(CSOUND_LIBRARIES "${CSOUND_STATIC_LIB}")
 else()
-  message(FATAL "FLOATSIZE must be 32 or 64")
+  find_package(Csound REQUIRED)
 endif()
 
-find_path(PD_HEADER_PATH m_pd.h HINTS ${CMAKE_SOURCE_DIR}/src)
-find_library(PD_LIBRARY pd.dll)
-find_package(Csound)
-
-if(PD_HEADER_PATH)
-    if(WIN32)
-      set(pdname "csound7_tilde${PD_EXTENSION}")
-      set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -D_WIN32 -D__x86_64__")
-    else()
-       set(pdname "csound7~${PD_EXTENSION}")
-    endif()
-    add_library(pdcsound MODULE src/csoundapi_tilde.c)
-    target_include_directories(pdcsound PRIVATE
-    ${CSOUND_INCLUDE_DIRS} ${PD_HEADER_PATH})
-    if(WIN32)
-        target_link_libraries (pdcsound ${CSOUND_LIBRARY} ${PD_LIBRARY})
-        set_target_properties(pdcsound  PROPERTIES "LINK_FLAGS"  "-Wl,--allow-multiple-definition")
-    else()
-        target_link_libraries (pdcsound ${CSOUND_LIBRARY})
-    endif()
-    set_target_properties(pdcsound PROPERTIES  PREFIX "")
-    set_target_properties(pdcsound PROPERTIES  SUFFIX "")
-    set_target_properties(pdcsound PROPERTIES  OUTPUT_NAME ${pdname})
-    if(APPLE)
-        set_target_properties(pdcsound  PROPERTIES "LINK_FLAGS"
-            "-flat_namespace -undefined dynamic_lookup")
-    endif(APPLE)
+if(WIN32)
+  set(pdname "csound7_tilde${PD_EXTENSION}")
+  add_compile_definitions(_WIN32 __x86_64__)
 else()
-   MESSAGE(FATAL_ERROR "Pd header not found")
+  set(pdname "csound7~${PD_EXTENSION}")
 endif()
-    
 
+add_library(pdcsound MODULE src/csoundapi_tilde.c)
+target_include_directories(pdcsound PRIVATE ${CSOUND_INCLUDE_DIRS} ${PD_HEADER_PATH})
+
+set_target_properties(pdcsound PROPERTIES
+  PREFIX ""
+  SUFFIX ""
+  OUTPUT_NAME "${pdname}"
+)
+
+if(APPLE)
+  target_link_options(pdcsound PRIVATE -flat_namespace -undefined dynamic_lookup)
+  if(BUILD_STATIC_CSOUND)
+    target_link_options(pdcsound PRIVATE "-Wl,-force_load,${CSOUND_STATIC_LIB}")
+    target_link_libraries(pdcsound PRIVATE
+      /opt/homebrew/lib/libsndfile.dylib
+      /opt/homebrew/lib/libsamplerate.dylib
+      "-framework CoreFoundation"
+      "-framework CoreAudio"
+      "-framework AudioUnit"
+      "-framework CoreMIDI"
+      "-framework Accelerate"
+      ${CSOUND_STATIC_EXTRA_LIBS}
+    )
+  else()
+    target_link_libraries(pdcsound PRIVATE ${CSOUND_LIBRARIES})
+  endif()
+elseif(WIN32)
+  target_link_libraries(pdcsound PRIVATE ${CSOUND_LIBRARIES})
+  target_link_options(pdcsound PRIVATE -Wl,--allow-multiple-definition)
+else()
+  target_link_libraries(pdcsound PRIVATE ${CSOUND_LIBRARIES} pthread m)
+endif()
